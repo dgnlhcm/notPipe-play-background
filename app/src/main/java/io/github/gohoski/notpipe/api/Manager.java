@@ -251,6 +251,32 @@ public class Manager {
         throw new IOException("All instances failed");
     }
 
+    /**
+     * Resolves a stream for background (audio) playback.
+     * Tries audio-only backends first (Invidious/Piped) to save traffic, then falls back
+     * to the regular 360p stream of any backend (the video track is simply never rendered).
+     *
+     * @param preferAudioOnly false skips the audio-only attempt (used after an audio-only URL failed to play)
+     */
+    public String getAudioUrl(String videoId, int timeout, boolean preferAudioOnly) throws IOException {
+        if (preferAudioOnly) {
+            List<VideoStream> candidates = new ArrayList<VideoStream>(videoInstances);
+            java.util.Collections.shuffle(candidates, random);
+            for (int i = 0; i < candidates.size(); i++) {
+                VideoStream candidate = candidates.get(i);
+                if (!(candidate instanceof AudioStream)) continue;
+                try {
+                    return ((AudioStream) candidate).getAudioUrl(videoId, timeout);
+                } catch (ContentUnavailableException e) {
+                    throw e;
+                } catch (Exception e) {
+                    if (isDeadInstanceError(e)) removeDeadInstance(candidate);
+                }
+            }
+        }
+        return getVideoUrl(videoId, "360", timeout, null);
+    }
+
     public String getConvUrl(String videoId, String quality, Codec codec, VideoStream[] successfulInstance) throws IOException {
         return getConvUrl(videoId, quality, codec, successfulInstance, null);
     }

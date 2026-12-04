@@ -26,7 +26,7 @@ import io.github.gohoski.notpipe.Utils;
  * Implementation of Invidious API (https://docs.invidious.io/api/)
  */
 
-class Invidious implements Metadata, VideoStream {
+class Invidious implements Metadata, VideoStream, AudioStream {
     private String baseUrl;
     private static final int VIDEO_THUMB = 4;
     private static final int AUTHOR_THUMB = 2;
@@ -126,6 +126,36 @@ class Invidious implements Metadata, VideoStream {
         HttpRequest req = new HttpRequest(baseUrl, "/api/v1/videos/"+id+"?local=true");
         JSONObject json = JSON.getObject(HttpClient.executeToString(req));
         return Utils.parseUrl(baseUrl, json.getArray("formatStreams").getObject(0).getString("url"));
+    }
+
+    /**
+     * Audio-only stream from adaptiveFormats (prefers AAC/m4a, lowest bitrate above 0 to save traffic).
+     */
+    public String getAudioUrl(String id, int ignored) throws IOException {
+        HttpRequest req = new HttpRequest(baseUrl, "/api/v1/videos/"+id+"?local=true");
+        JSONObject json = JSON.getObject(HttpClient.executeToString(req));
+        JSONArray formats = json.getArray("adaptiveFormats");
+        String best = null;
+        int bestBitrate = Integer.MAX_VALUE;
+        for (int i = 0; formats != null && i < formats.size(); i++) {
+            JSONObject f = formats.getObject(i);
+            String type = f.getString("type", "");
+            if (!type.startsWith("audio/mp4")) continue;
+            String url = f.getString("url", null);
+            if (url == null || url.length() == 0) continue;
+            int bitrate;
+            try {
+                bitrate = Integer.parseInt(f.getString("bitrate", "0"));
+            } catch (NumberFormatException e) {
+                bitrate = 0;
+            }
+            if (best == null || (bitrate > 0 && bitrate < bestBitrate)) {
+                best = url;
+                bestBitrate = bitrate > 0 ? bitrate : bestBitrate;
+            }
+        }
+        if (best == null) throw new IOException("No audio stream");
+        return Utils.parseUrl(baseUrl, best);
     }
 
     @Override public List<Comment> getComments(String id) throws IOException {
