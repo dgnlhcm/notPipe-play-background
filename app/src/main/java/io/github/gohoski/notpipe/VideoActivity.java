@@ -139,6 +139,7 @@ public class VideoActivity extends Activity {
     private boolean isVideoViewNeedsReload = true; // Tracks if VideoView lost its surface bounds
     private String resolvedQuality = null;
     private boolean isActivityStopped = false;
+    private boolean backgroundAudioActive = false; // audio is playing in PlaybackService instead of the VideoView
 
     private boolean hasAddedToHistory = false;
     private String watchtimeToken = null;
@@ -531,6 +532,10 @@ public class VideoActivity extends Activity {
 
     private void playVideo() {
         if (video == null) return;
+        if (backgroundAudioActive) {
+            PlaybackService.stop(this);
+            backgroundAudioActive = false;
+        }
         streamRetryCount = 0;
         showVideoLoadingUI();
         new Handler().post(new Runnable() {
@@ -1194,7 +1199,7 @@ public class VideoActivity extends Activity {
         if (video != null) {
             setupAuthUI();
         }
-        if (videoUrl != null && !config.isUseExternalPlayer()) {
+        if (videoUrl != null && !config.isUseExternalPlayer() && !backgroundAudioActive) {
             if (config.isStreamPlayback() || VideoStorage.isCachedVideoPath(this, videoUrl)) {
                 if (isVideoViewNeedsReload) {
                     showVideoLoadingUI();
@@ -1730,6 +1735,16 @@ public class VideoActivity extends Activity {
         if (thumbnail != null) thumbnail.setOnClickListener(playVideoListener);
         if (play != null) play.setOnClickListener(playVideoListener);
 
+        View audioButton = findViewById(R.id.audio_play);
+        if (audioButton != null) {
+            audioButton.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View view) {
+                    startBackgroundAudio();
+                }
+            });
+        }
+
         View fullScreenBtn = findViewById(R.id.full_screen);
         if (fullScreenBtn != null) {
             fullScreenBtn.setOnClickListener(new View.OnClickListener() {
@@ -2137,11 +2152,85 @@ public class VideoActivity extends Activity {
         if (itemId == R.id.action_video_quality) {
             showQualityDialog();
             return true;
+        } else if (itemId == R.id.action_background_audio) {
+            startBackgroundAudio();
+            return true;
         } else if (itemId == R.id.action_full_screen) {
             enterFullscreenByConfig();
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    /**
+     * Hands playback over to {@link PlaybackService}: the video is stopped here and the audio continues
+     * from the same position in the background (screen off, notification controls).
+     * The queue is the current video followed by its related videos.
+     */
+    private void startBackgroundAudio() {
+        try {
+            doStartBackgroundAudio();
+        } catch (Throwable t) {
+            t.printStackTrace();
+            Toast.makeText(context, "Background audio error: " + t, Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private void doStartBackgroundAudio() {
+        if (videoId == null || videoId.length() == 0) {
+            Toast.makeText(context, "Background audio: no video ID", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (!PlaybackService.isSupported()) {
+            Toast.makeText(context, R.string.background_audio_unsupported, Toast.LENGTH_LONG).show();
+            return;
+        }
+        int position = videoPosition;
+        try {
+            if (videoPrepared && videoView != null) {
+                int current = videoView.getCurrentPosition();
+                if (current > 0) position = current;
+            }
+        } catch (Exception ignored) {}
+        videoPosition = position;
+
+        List<String> ids = new ArrayList<String>();
+        List<String> titles = new ArrayList<String>();
+        List<String> channels = new ArrayList<String>();
+        ids.add(videoId);
+        titles.add(video != null && video.title != null ? video.title : "");
+        channels.add(video != null && video.channel != null ? video.channel : "");
+        for (int i = 0; i < relatedVideos.size() && ids.size() < 50; i++) {
+            VideoInfo related = relatedVideos.get(i);
+            if (related == null || related.id == null || ids.contains(related.id)) continue;
+            ids.add(related.id);
+            titles.add(related.title != null ? related.title : "");
+            channels.add(related.channel != null ? related.channel : "");
+        }
+
+        stopVideoForBackgroundAudio();
+        backgroundAudioActive = true;
+        PlaybackService.start(this, ids.toArray(new String[ids.size()]),
+                titles.toArray(new String[titles.size()]), channels.toArray(new String[channels.size()]), position);
+        Toast.makeText(context, R.string.background_audio_started, Toast.LENGTH_SHORT).show();
+    }
+
+    private void stopVideoForBackgroundAudio() {
+        if (retryRunnable != null) retryHandler.removeCallbacks(retryRunnable);
+        cancelVideoTimeout();
+        stopPositionTracking();
+        if (resolveStreamTask != null) resolveStreamTask.cancel(true);
+        try {
+            if (videoView != null) {
+                videoView.stopPlayback();
+                videoView.setVisibility(View.GONE);
+            }
+        } catch (Exception ignored) {}
+        isVideoViewNeedsReload = true;
+        videoPrepared = false;
+        videoPlaying = false;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        restoreVideoUI();
     }
 
     private void enterFullscreenByConfig() {
