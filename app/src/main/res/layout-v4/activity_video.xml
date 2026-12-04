@@ -48,16 +48,6 @@
                     android:layout_height="80dp"
                     android:src="@android:drawable/ic_media_play"
                     android:layout_gravity="center"/>
-                <Button
-                    android:id="@+id/audio_play"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_gravity="top|right"
-                    android:layout_margin="8dp"
-                    android:drawableLeft="@android:drawable/ic_lock_silent_mode_off"
-                    android:text="@string/background_audio"
-                    android:textSize="12sp"
-                    android:singleLine="true"/>
                 <LinearLayout
                     android:id="@+id/video_loading"
                     android:layout_width="wrap_content"
@@ -218,6 +208,13 @@
                             android:layout_height="fill_parent"
                             android:drawableLeft="@drawable/ic_share"
                             android:text="@string/share"
+                            android:singleLine="true"/>
+                        <Button
+                            android:id="@+id/audio_play"
+                            android:layout_width="wrap_content"
+                            android:layout_height="fill_parent"
+                            android:drawableLeft="@android:drawable/ic_lock_silent_mode_off"
+                            android:text="@string/background_audio"
                             android:singleLine="true"/>
                     </LinearLayout>
 
