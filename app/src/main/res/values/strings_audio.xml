@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="background_audio">Audio</string>
+    <string name="background_audio_menu">Play audio in background</string>
+    <string name="background_audio_started">Playing audio in the background</string>
+    <string name="background_audio_unsupported">Background audio needs Android 5.0 or newer</string>
+    <string name="audio_previous">Previous</string>
+    <string name="audio_play">Play</string>
+    <string name="audio_pause">Pause</string>
+    <string name="audio_next">Next</string>
+    <string name="audio_stop">Stop</string>
+    <string name="audio_error">Can\'t play audio</string>
+</resources>
