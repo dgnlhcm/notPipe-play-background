@@ -2148,11 +2148,13 @@ public class VideoActivity extends Activity {
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
         int itemId = item.getItemId();
+        // Looked up by name so the app still builds if menu_video.xml has no background audio item
+        int backgroundAudioItemId = getResources().getIdentifier("action_background_audio", "id", getPackageName());
 
         if (itemId == R.id.action_video_quality) {
             showQualityDialog();
             return true;
-        } else if (itemId == R.id.action_background_audio) {
+        } else if (backgroundAudioItemId != 0 && itemId == backgroundAudioItemId) {
             startBackgroundAudio();
             return true;
         } else if (itemId == R.id.action_full_screen) {
