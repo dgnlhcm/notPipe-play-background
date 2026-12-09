@@ -64,6 +64,14 @@
                     android:layout_height="wrap_content"
                     tools:text="Lorem ipsum dolor sit amet, consectetur adipiscing elit."
                     android:ellipsize="end"/>
+                <Button
+                    android:id="@+id/channel_subscribe"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/subscribe"
+                    android:textSize="12sp"
+                    android:visibility="gone"/>
             </LinearLayout>
         </ScrollView>
     </LinearLayout>
