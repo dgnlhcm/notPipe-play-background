@@ -175,12 +175,6 @@
                         android:text="@string/like"
                         tools:text="1356"/>
 
-                    <ImageButton
-                        android:id="@+id/dislike"
-                        android:layout_width="wrap_content"
-                        android:layout_height="fill_parent"
-                        android:src="@drawable/ic_dislike"/>
-
                     <Button
                         android:id="@+id/share"
                         android:layout_width="wrap_content"

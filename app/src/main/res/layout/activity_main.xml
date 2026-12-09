@@ -246,6 +246,18 @@
                         android:layout_height="wrap_content"
                         android:text="@string/login" />
 
+                    <Button
+                        android:id="@+id/btn_me_recent"
+                        android:layout_width="fill_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lib_recent" />
+
+                    <Button
+                        android:id="@+id/btn_me_liked"
+                        android:layout_width="fill_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lib_liked" />
+
                     <TextView
                         android:id="@+id/me_history_title"
                         android:layout_width="fill_parent"
