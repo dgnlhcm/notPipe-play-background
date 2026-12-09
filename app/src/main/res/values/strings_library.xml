@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="lib_recent">Recent</string>
+    <string name="lib_liked">Liked</string>
+    <string name="lib_empty_recent">No recently watched videos yet</string>
+    <string name="lib_empty_liked">No liked videos yet</string>
+    <string name="lib_clear_all">Clear all</string>
+    <string name="lib_clear_recent_confirm">Clear the list of recently watched videos?</string>
+    <string name="lib_clear_liked_confirm">Remove all liked videos?</string>
+    <string name="lib_menu_refresh">Refresh feed</string>
+    <string name="lib_feed_failed">Couldn\'t load videos from your subscribed channels</string>
+    <string name="lib_subs_added">Channel added to your Home feed</string>
+    <string name="lib_subs_removed">Channel removed from your Home feed</string>
+</resources>
