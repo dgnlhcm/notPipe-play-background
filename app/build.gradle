@@ -12,6 +12,20 @@ android {
         versionName "0.4.0dev"
         setProperty("archivesBaseName", "notPipe-$versionName") //e.g. notPipe-0.1.0-release.apk
     }
+    signingConfigs {
+        debug {
+            // Fixed debug key kept in the repo: every CI build gets the same signature, so a new build
+            // installs over the old one and keeps the app's data (subscriptions, likes, history).
+            // Without the key file Gradle falls back to its own auto-generated debug key.
+            def fixedDebugKey = file('notpipe-debug.store')
+            if (fixedDebugKey.exists()) {
+                storeFile fixedDebugKey
+                storePassword 'android'
+                keyAlias 'androiddebugkey'
+                keyPassword 'android'
+            }
+        }
+    }
     buildTypes {
         release {
             //Optimizations totally work down to API 1 and result in smaller file size.
