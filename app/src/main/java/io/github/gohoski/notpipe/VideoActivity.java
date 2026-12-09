@@ -61,6 +61,7 @@ import io.github.gohoski.notpipe.auth.AuthManager;
 import io.github.gohoski.notpipe.config.Config;
 import io.github.gohoski.notpipe.config.ConfigManager;
 import io.github.gohoski.notpipe.data.Account;
+import io.github.gohoski.notpipe.data.ChannelInfo;
 import io.github.gohoski.notpipe.data.Comment;
 import io.github.gohoski.notpipe.data.Video;
 import io.github.gohoski.notpipe.data.VideoInfo;
@@ -142,6 +143,7 @@ public class VideoActivity extends Activity {
     private boolean backgroundAudioActive = false; // audio is playing in PlaybackService instead of the VideoView
 
     private boolean hasAddedToHistory = false;
+    private boolean hasRecordedRecent = false;
     private String watchtimeToken = null;
     private boolean watchtimeReady = false;
     private int lastWatchtimePosition = 0;
@@ -652,6 +654,7 @@ public class VideoActivity extends Activity {
      * If the user is logged into a YouTube account, adds the current video to history
      */
     private void addToHistory() {
+        recordRecentVideo();
         if (hasAddedToHistory) return;
         try {
             if (AuthManager.getInstance().isLoggedIn()) {
@@ -734,18 +737,10 @@ public class VideoActivity extends Activity {
         if (likeButton == null) {
             likeButton = (Button) findViewById(R.id.like);
         }
-        if (dislikeButton == null) {
-            dislikeButton = findViewById(R.id.dislike);
-        }
         if (likeButton != null) {
             int likeRes = currentRating == 1 ? R.drawable.ic_liked : R.drawable.ic_like;
             try {
                 likeButton.setCompoundDrawablesWithIntrinsicBounds(likeRes, 0, 0, 0);
-            } catch (Exception ignored) {}
-        }
-        if (dislikeButton instanceof ImageView) {
-            try {
-                ((ImageView) dislikeButton).setImageResource(R.drawable.ic_dislike);
             } catch (Exception ignored) {}
         }
     }
@@ -792,38 +787,26 @@ public class VideoActivity extends Activity {
         if (likeButton == null) {
             likeButton = (Button) findViewById(R.id.like);
         }
-        if (dislikeButton == null) {
-            dislikeButton = findViewById(R.id.dislike);
-        }
         if (subscribeButton == null) {
             subscribeButton = (Button) findViewById(R.id.subscribe);
         }
-        boolean loggedIn = isAuthorized();
+        // Likes and subscriptions are stored on this device (LocalLibrary), no account is involved
+        currentRating = LocalLibrary.isLiked(videoId) ? 1 : 0;
+        boolean hasChannel = video != null && video.channelId != null && video.channelId.length() > 0;
+        isSubscribedState = hasChannel && LocalLibrary.isSubscribed(video.channelId);
         if (subscribeButton != null) {
-            boolean showSubscribe = loggedIn && video != null
-                    && video.channelId != null && video.channelId.length() > 0;
-            subscribeButton.setVisibility(showSubscribe ? View.VISIBLE : View.GONE);
+            subscribeButton.setVisibility(hasChannel ? View.VISIBLE : View.GONE);
+            subscribeButton.setEnabled(true);
         }
         updateLikeDislikeUI();
         updateSubscribeUI();
-        if (loggedIn && video != null && !authStateLoaded) {
-            authStateLoaded = true;
-            if (videoId != null && videoId.length() > 0) {
-                loadRatingTask = new LoadRatingTask();
-                loadRatingTask.execute(videoId);
-            }
-            if (video.channelId != null && video.channelId.length() > 0) {
-                if (subscribeButton != null) subscribeButton.setEnabled(false);
-                loadSubscriptionTask = new LoadSubscriptionTask();
-                loadSubscriptionTask.execute(video.channelId);
-            }
-        } else if (!loggedIn) {
-            currentRating = 0;
-            isSubscribedState = false;
-            authStateLoaded = false;
-            updateLikeDislikeUI();
-            updateSubscribeUI();
-        }
+    }
+
+    /** Remembers this video in the local "Recent" list (once per screen). */
+    private void recordRecentVideo() {
+        if (hasRecordedRecent || video == null) return;
+        hasRecordedRecent = true;
+        LocalLibrary.addRecent(video);
     }
 
     private void restoreVideoMetadata() {
@@ -1546,7 +1529,6 @@ public class VideoActivity extends Activity {
 
     private void setupClickListeners() {
         likeButton = (Button) findViewById(R.id.like);
-        dislikeButton = findViewById(R.id.dislike);
         subscribeButton = (Button) findViewById(R.id.subscribe);
         updateLikeDislikeUI();
         updateSubscribeUI();
@@ -1555,21 +1537,11 @@ public class VideoActivity extends Activity {
             likeButton.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    if (!isAuthorized() || ratingTaskRunning) return;
-                    int newRating = (currentRating == 1) ? 0 : 1;
-                    rateVideoTask = new RateVideoTask(newRating);
-                    rateVideoTask.execute(videoId);
-                }
-            });
-        }
-        if (dislikeButton != null) {
-            dislikeButton.setOnClickListener(new View.OnClickListener() {
-                @Override
-                public void onClick(View view) {
-                    if (!isAuthorized() || ratingTaskRunning) return;
-                    int newRating = (currentRating == -1) ? 0 : -1;
-                    rateVideoTask = new RateVideoTask(newRating);
-                    rateVideoTask.execute(videoId);
+                    if (video == null) return;
+                    // Local like: remembered on this device only and listed in You > Liked
+                    boolean liked = LocalLibrary.toggleLike(video);
+                    currentRating = liked ? 1 : 0;
+                    updateLikeDislikeUI();
                 }
             });
         }
@@ -1577,11 +1549,13 @@ public class VideoActivity extends Activity {
             subscribeButton.setOnClickListener(new View.OnClickListener() {
                 @Override
                 public void onClick(View view) {
-                    if (!isAuthorized() || subscriptionTaskRunning) return;
                     if (video == null || video.channelId == null || video.channelId.length() == 0) return;
-                    boolean targetSubscribe = !isSubscribedState;
-                    subscribeTask = new SubscribeTask(targetSubscribe);
-                    subscribeTask.execute(video.channelId);
+                    // Local subscription: the channel's videos appear in the Home feed
+                    isSubscribedState = LocalLibrary.toggleSubscription(
+                            new ChannelInfo(video.channelId, video.channel, video.channelThumbnail));
+                    updateSubscribeUI();
+                    Toast.makeText(context, isSubscribedState ? R.string.lib_subs_added : R.string.lib_subs_removed,
+                            Toast.LENGTH_SHORT).show();
                 }
             });
         }
@@ -2210,6 +2184,7 @@ public class VideoActivity extends Activity {
             channels.add(related.channel != null ? related.channel : "");
         }
 
+        recordRecentVideo();
         stopVideoForBackgroundAudio();
         backgroundAudioActive = true;
         PlaybackService.start(this, ids.toArray(new String[ids.size()]),

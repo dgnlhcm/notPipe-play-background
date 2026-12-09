@@ -14,6 +14,7 @@ import android.view.KeyEvent;
 import android.widget.AbsListView;
 import android.widget.AdapterView;
 import android.widget.ArrayAdapter;
+import android.widget.Button;
 import android.widget.GridView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
@@ -34,6 +35,7 @@ import io.github.gohoski.notpipe.api.Manager;
 import io.github.gohoski.notpipe.api.Metadata;
 import io.github.gohoski.notpipe.api.ContentUnavailableException;
 import io.github.gohoski.notpipe.data.Channel;
+import io.github.gohoski.notpipe.data.ChannelInfo;
 import io.github.gohoski.notpipe.data.VideoInfo;
 import io.github.gohoski.notpipe.ui.VideoAdapter;
 import io.github.gohoski.notpipe.util.ImageLoader;
@@ -351,6 +353,7 @@ public class ChannelActivity extends Activity {
 
             // Immediately make the channel metadata and banner visible as requested
             channelLayout.setVisibility(View.VISIBLE);
+            setupSubscribeButton();
             if (banner != null) {
                 banner.setVisibility(View.VISIBLE);
             }
@@ -366,6 +369,31 @@ public class ChannelActivity extends Activity {
                 new LoadChannelVideosFallbackTask().execute(channelId, channel.title);
             }
         }
+    }
+
+    /**
+     * Subscribing is local: the channel is only remembered on this device and its latest videos
+     * then show up in the Home feed. No account is involved.
+     */
+    private void setupSubscribeButton() {
+        final Button button = (Button) findViewById(R.id.channel_subscribe);
+        if (button == null || channel == null || channel.id == null || channel.id.length() == 0) return;
+        button.setVisibility(View.VISIBLE);
+        updateSubscribeButton(button);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                boolean subscribed = LocalLibrary.toggleSubscription(
+                        new ChannelInfo(channel.id, channel.title, channel.thumbnail));
+                updateSubscribeButton(button);
+                Toast.makeText(context, subscribed ? R.string.lib_subs_added : R.string.lib_subs_removed,
+                        Toast.LENGTH_SHORT).show();
+            }
+        });
+    }
+
+    private void updateSubscribeButton(Button button) {
+        button.setText(LocalLibrary.isSubscribed(channel.id) ? R.string.subscribed : R.string.subscribe);
     }
 
     private class LoadChannelVideosFallbackTask extends AsyncTask<String, Void, Integer> {

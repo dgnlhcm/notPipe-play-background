@@ -39,7 +39,16 @@ import android.widget.PopupMenu;
 
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
+import java.util.Comparator;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 
 import io.github.gohoski.notpipe.api.Auth;
 import io.github.gohoski.notpipe.api.ChannelApi;
@@ -75,6 +84,11 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
     private AutoCompleteAdapter autoCompleteAdapter;
     private Config config = ConfigManager.getInstance().getConfig();
     private boolean isSearchMode = false;
+    private int loadedSubscriptionsVersion = LocalLibrary.subscriptionsVersion();
+    private static final int FEED_VIDEOS_PER_CHANNEL = 20;
+    private static final int FEED_MAX_TOTAL = 150;
+    private static final int FEED_THREADS = 3;
+    private static final int FEED_CHANNEL_TIMEOUT_SECONDS = 45;
     private boolean isRecommendations = false;
     private boolean isDestroyedFlag = false;
 
@@ -381,11 +395,6 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
             safeSetIndicator(tabSpec, getString(R.string.tab_home), R.drawable.ic_home);
             tabHost.addTab(tabSpec);
 
-            tabSpec = tabHost.newTabSpec("subscriptions");
-            tabSpec.setContent(R.id.subscriptions);
-            safeSetIndicator(tabSpec, getString(R.string.tab_subscriptions), R.drawable.ic_subscriptions);
-            tabHost.addTab(tabSpec);
-
             tabSpec = tabHost.newTabSpec("you");
             tabSpec.setContent(R.id.me);
             safeSetIndicator(tabSpec, getString(R.string.tab_you), R.drawable.ic_user);
@@ -393,16 +402,20 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
 
             tabHost.setCurrentTab(0);
 
+            // The account-based Subscriptions tab is gone (subscriptions are local now and feed the
+            // Home tab). Its content view is no longer managed by the TabHost, so hide it explicitly.
+            View oldSubscriptionsContent = findViewById(R.id.subscriptions);
+            if (oldSubscriptionsContent != null) oldSubscriptionsContent.setVisibility(View.GONE);
+
             TabWidget tabWidget = tabHost.getTabWidget();
             removeTabStrip(tabWidget);
             int compactHeight = (int) TypedValue.applyDimension(
                     TypedValue.COMPLEX_UNIT_DIP, 42f, getResources().getDisplayMetrics());
             String[] titles = new String[] {
                     getString(R.string.tab_home),
-                    getString(R.string.tab_subscriptions),
                     getString(R.string.tab_you)
             };
-            int[] iconResIds = new int[] { R.drawable.ic_home, R.drawable.ic_subscriptions, R.drawable.ic_user };
+            int[] iconResIds = new int[] { R.drawable.ic_home, R.drawable.ic_user };
             for (int i = 0; i < tabWidget.getChildCount(); i++) {
                 View tabView = tabWidget.getChildAt(i);
                 tabView.setBackgroundResource(R.drawable.tab_selector);
@@ -445,6 +458,25 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
         meHistoryEmpty = (TextView) findViewById(R.id.me_history_empty);
         meHistoryScroll = findViewById(R.id.me_history_scroll);
         meHistoryStrip = (LinearLayout) findViewById(R.id.me_history_strip);
+
+        View meRecentBtn = findViewById(R.id.btn_me_recent);
+        if (meRecentBtn != null) {
+            meRecentBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openLibrary(LibraryActivity.MODE_RECENT);
+                }
+            });
+        }
+        View meLikedBtn = findViewById(R.id.btn_me_liked);
+        if (meLikedBtn != null) {
+            meLikedBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openLibrary(LibraryActivity.MODE_LIKED);
+                }
+            });
+        }
 
         if (meLoginBtn != null) {
             meLoginBtn.setOnClickListener(new View.OnClickListener() {
@@ -630,6 +662,25 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
         channelsStripHandler.removeCallbacks(channelsStripCheckRunnable);
         channelsStripHandler.post(channelsStripCheckRunnable);
         autoClearVideoCacheIfDue();
+        // A channel was subscribed or unsubscribed on another screen: rebuild the Home feed
+        if (!isSearchMode && LocalLibrary.subscriptionsVersion() != loadedSubscriptionsVersion) {
+            reloadHomeFeed();
+        }
+    }
+
+    private void openLibrary(String mode) {
+        Intent intent = new Intent(this, LibraryActivity.class);
+        intent.putExtra(LibraryActivity.EXTRA_MODE, mode);
+        startActivity(intent);
+    }
+
+    /** Shows the loading indicator and fetches the Home feed again. */
+    private void reloadHomeFeed() {
+        View loadingView = findViewById(R.id.loading);
+        if (loadingView != null) loadingView.setVisibility(View.VISIBLE);
+        View noPopularView = findViewById(R.id.no_popular);
+        if (noPopularView != null) noPopularView.setVisibility(View.GONE);
+        new PopularTask().execute();
     }
 
     /**
@@ -1399,7 +1450,14 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
 
     @Override
     public boolean onOptionsItemSelected(MenuItem item) {
-        if (item.getItemId() == R.id.menu_settings) {
+        if (item.getItemId() == R.id.menu_refresh_feed) {
+            if (isSearchMode) {
+                isSearchMode = false;
+                if (searchQuery != null) searchQuery.setText("");
+            }
+            reloadHomeFeed();
+            return true;
+        } else if (item.getItemId() == R.id.menu_settings) {
             startActivity(new Intent(this, SettingsActivity.class));
             finish();
             return true;
@@ -1509,9 +1567,24 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
 
     private class PopularTask extends AsyncTask<Void, Void, PopularResult> {
         @Override
+        protected void onPreExecute() {
+            loadedSubscriptionsVersion = LocalLibrary.subscriptionsVersion();
+        }
+
+        @Override
         protected PopularResult doInBackground(Void... params) {
             PopularResult result = new PopularResult();
             try {
+                if (LocalLibrary.hasSubscriptions()) {
+                    List<VideoInfo> feed = loadLocalFeed();
+                    if (feed != null && !feed.isEmpty()) {
+                        result.videos = feed;
+                        // Same row layout as recommendations: shows the channel icon next to each video
+                        result.isRecommendations = true;
+                        return result;
+                    }
+                    result.localFeedFailed = true;
+                }
                 try {
                     if (AuthManager.getInstance().isLoggedIn()) {
                         Account account = AuthManager.getInstance().getAccount();
@@ -1563,6 +1636,9 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
             View noPopularView = findViewById(R.id.no_popular);
             TextView emptyView = (TextView) findViewById(R.id.empty_videos);
             if (emptyView != null) emptyView.setVisibility(View.GONE);
+            if (result.localFeedFailed) {
+                Toast.makeText(MainActivity.this, R.string.lib_feed_failed, Toast.LENGTH_LONG).show();
+            }
             if (result.error != null) {
                 if (noPopularView != null) noPopularView.setVisibility(View.VISIBLE);
                 result.error.printStackTrace();
@@ -1587,7 +1663,74 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
     private class PopularResult {
         List<VideoInfo> videos;
         boolean isRecommendations;
+        boolean localFeedFailed;
         Exception error;
+    }
+
+    /**
+     * Builds the Home feed from the channels subscribed on this device: the latest videos of every
+     * channel (fetched in parallel), merged and sorted newest first. A channel that fails to load is
+     * skipped. Returns null if no channel could be loaded at all.
+     * Backends only return the first page of a channel, so each channel contributes at most
+     * {@link #FEED_VIDEOS_PER_CHANNEL} videos and the whole feed at most {@link #FEED_MAX_TOTAL}.
+     */
+    private List<VideoInfo> loadLocalFeed() {
+        final List<ChannelInfo> channels = LocalLibrary.getSubscriptions();
+        if (channels.isEmpty()) return null;
+
+        ExecutorService pool = Executors.newFixedThreadPool(Math.min(FEED_THREADS, channels.size()));
+        List<Future<List<VideoInfo>>> futures = new ArrayList<Future<List<VideoInfo>>>();
+        for (int i = 0; i < channels.size(); i++) {
+            final ChannelInfo channel = channels.get(i);
+            futures.add(pool.submit(new Callable<List<VideoInfo>>() {
+                @Override
+                public List<VideoInfo> call() throws Exception {
+                    ChannelApi channelApi = Manager.getInstance().getChannelApi();
+                    List<VideoInfo> latest = channelApi.getChannelVideos(channel.id, 0);
+                    if (latest == null) return null;
+                    int count = Math.min(latest.size(), FEED_VIDEOS_PER_CHANNEL);
+                    List<VideoInfo> copy = new ArrayList<VideoInfo>(latest.subList(0, count));
+                    applyChannelMetadata(copy, channel);
+                    return copy;
+                }
+            }));
+        }
+        pool.shutdown();
+
+        List<VideoInfo> all = new ArrayList<VideoInfo>();
+        Set<String> seen = new HashSet<String>();
+        boolean anyLoaded = false;
+        for (int i = 0; i < futures.size(); i++) {
+            try {
+                List<VideoInfo> list = futures.get(i).get(FEED_CHANNEL_TIMEOUT_SECONDS, TimeUnit.SECONDS);
+                if (list == null) continue;
+                anyLoaded = true;
+                for (int j = 0; j < list.size(); j++) {
+                    VideoInfo video = list.get(j);
+                    if (video == null || video.id == null || !seen.add(video.id)) continue;
+                    all.add(video);
+                }
+            } catch (Exception e) {
+                e.printStackTrace();
+                futures.get(i).cancel(true);
+            }
+        }
+        if (!anyLoaded) return null;
+
+        // Newest first; videos without a date keep their channel order and go last
+        Collections.sort(all, new Comparator<VideoInfo>() {
+            @Override
+            public int compare(VideoInfo a, VideoInfo b) {
+                if (a.publishedAt == null && b.publishedAt == null) return 0;
+                if (a.publishedAt == null) return 1;
+                if (b.publishedAt == null) return -1;
+                return b.publishedAt.compareTo(a.publishedAt);
+            }
+        });
+        if (all.size() > FEED_MAX_TOTAL) {
+            all = new ArrayList<VideoInfo>(all.subList(0, FEED_MAX_TOTAL));
+        }
+        return all;
     }
 
     private class SubscriptionsTask extends AsyncTask<Void, Void, SubscriptionsResult> {
