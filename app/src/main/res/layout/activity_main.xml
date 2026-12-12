@@ -258,6 +258,12 @@
                         android:layout_height="wrap_content"
                         android:text="@string/lib_liked" />
 
+                    <Button
+                        android:id="@+id/btn_me_subs"
+                        android:layout_width="fill_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/lib_subscribed" />
+
                     <TextView
                         android:id="@+id/me_history_title"
                         android:layout_width="fill_parent"
