@@ -11,4 +11,8 @@
     <string name="lib_feed_failed">Couldn\'t load videos from your subscribed channels</string>
     <string name="lib_subs_added">Channel added to your Home feed</string>
     <string name="lib_subs_removed">Channel removed from your Home feed</string>
+    <string name="lib_subscribed">Subscribed</string>
+    <string name="lib_empty_subs">No subscribed channels yet. Open a channel and tap Subscribe.</string>
+    <string name="lib_unsubscribe_confirm">Unsubscribe from %1$s?</string>
+    <string name="lib_audio_only">Audio only</string>
 </resources>
