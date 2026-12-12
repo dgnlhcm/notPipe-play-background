@@ -214,15 +214,18 @@ public class Manager {
             throw new IOException("No video instances left");
         }
 
-        java.util.Collections.shuffle(targetList, random);
+        // Fastest known instance first (instead of a random one); see InstanceSpeed
+        InstanceSpeed.sortByPreference(targetList);
 
         Throwable lastError = null;
 
         for (int i = 0; i < targetList.size(); i++) {
             VideoStream currentInstance = targetList.get(i);
             if (attemptListener != null) attemptListener.onInstanceAttempt(currentInstance);
+            long startedAt = System.currentTimeMillis();
             try {
                 String url = currentInstance.getVideoUrl(videoId, quality, timeout);
+                InstanceSpeed.recordSuccess(currentInstance, System.currentTimeMillis() - startedAt);
                 if (successfulInstance != null && successfulInstance.length > 0) {
                     successfulInstance[0] = currentInstance;
                 }
@@ -233,6 +236,7 @@ public class Manager {
             } catch (FileNotFoundException e) {
                 throw e;
             } catch (Exception e) {
+                InstanceSpeed.recordFailure(currentInstance);
                 if (isDeadInstanceError(e)) {
                     removeDeadInstance(currentInstance);
                 }
@@ -261,15 +265,19 @@ public class Manager {
     public String getAudioUrl(String videoId, int timeout, boolean preferAudioOnly) throws IOException {
         if (preferAudioOnly) {
             List<VideoStream> candidates = new ArrayList<VideoStream>(videoInstances);
-            java.util.Collections.shuffle(candidates, random);
+            InstanceSpeed.sortByPreference(candidates);
             for (int i = 0; i < candidates.size(); i++) {
                 VideoStream candidate = candidates.get(i);
                 if (!(candidate instanceof AudioStream)) continue;
+                long startedAt = System.currentTimeMillis();
                 try {
-                    return ((AudioStream) candidate).getAudioUrl(videoId, timeout);
+                    String audioUrl = ((AudioStream) candidate).getAudioUrl(videoId, timeout);
+                    InstanceSpeed.recordSuccess(candidate, System.currentTimeMillis() - startedAt);
+                    return audioUrl;
                 } catch (ContentUnavailableException e) {
                     throw e;
                 } catch (Exception e) {
+                    InstanceSpeed.recordFailure(candidate);
                     if (isDeadInstanceError(e)) removeDeadInstance(candidate);
                 }
             }
@@ -351,7 +359,7 @@ public class Manager {
 
         private void pickNewInstance() {
             if (!pool.isEmpty()) {
-                currentInstance = pool.get(random.nextInt(pool.size()));
+                currentInstance = InstanceSpeed.pick(pool);
             } else {
                 currentInstance = null;
             }
@@ -366,17 +374,21 @@ public class Manager {
 
             while (!localPool.isEmpty()) {
                 if (currentInstance == null || !localPool.contains(currentInstance)) {
-                    currentInstance = localPool.get(random.nextInt(localPool.size()));
+                    currentInstance = InstanceSpeed.pick(localPool);
                 }
 
+                long startedAt = System.currentTimeMillis();
                 try {
-                    return method.invoke(currentInstance, args);
+                    Object result = method.invoke(currentInstance, args);
+                    InstanceSpeed.recordSuccess(currentInstance, System.currentTimeMillis() - startedAt);
+                    return result;
                 } catch (InvocationTargetException e) {
                     if (e.getCause() instanceof ContentUnavailableException) {
                         throw e.getCause();
                     }
                     e.printStackTrace();
                     lastError = e.getCause();
+                    InstanceSpeed.recordFailure(currentInstance);
                     localPool.remove(currentInstance);
 
                     if (isDeadInstanceError(lastError)) {
