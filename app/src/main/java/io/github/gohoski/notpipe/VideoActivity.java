@@ -48,12 +48,12 @@ import java.text.NumberFormat;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Random;
 
 import io.github.gohoski.notpipe.api.Auth;
 import io.github.gohoski.notpipe.api.Codec;
 import io.github.gohoski.notpipe.api.ContentUnavailableException;
 import io.github.gohoski.notpipe.api.Conversion;
+import io.github.gohoski.notpipe.api.InstanceSpeed;
 import io.github.gohoski.notpipe.api.Manager;
 import io.github.gohoski.notpipe.api.Metadata;
 import io.github.gohoski.notpipe.api.VideoStream;
@@ -144,6 +144,8 @@ public class VideoActivity extends Activity {
 
     private boolean hasAddedToHistory = false;
     private boolean hasRecordedRecent = false;
+    private boolean launchedFresh = true;       // false when the activity is recreated (e.g. rotation)
+    private boolean autoStartHandled = false;
     private String watchtimeToken = null;
     private boolean watchtimeReady = false;
     private int lastWatchtimePosition = 0;
@@ -174,6 +176,7 @@ public class VideoActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setContentView(R.layout.activity_video);
+        launchedFresh = savedInstanceState == null;
 
         api = Manager.getInstance().getMetadata();
         config = ConfigManager.getInstance().getConfig();
@@ -527,14 +530,14 @@ public class VideoActivity extends Activity {
         }
 
         if (!targetList.isEmpty()) {
-            return targetList.get(new Random().nextInt(targetList.size()));
+            return InstanceSpeed.pick(targetList);
         }
         return null;
     }
 
     private void playVideo() {
         if (video == null) return;
-        if (backgroundAudioActive) {
+        if (backgroundAudioActive || isAudioServiceRunning()) {
             PlaybackService.stop(this);
             backgroundAudioActive = false;
         }
@@ -2096,6 +2099,38 @@ public class VideoActivity extends Activity {
 
         setupAuthUI();
         loadRelatedVideos();
+        autoStartPlayback();
+    }
+
+    private static boolean isAudioServiceHandling(String id) {
+        return NotPipe.SDK >= 21 && PlaybackService.isActiveFor(id);
+    }
+
+    private static boolean isAudioServiceRunning() {
+        return NotPipe.SDK >= 21 && PlaybackService.isActive();
+    }
+
+    /**
+     * Starts playing as soon as the video details are loaded, without pressing Play:
+     * as background audio when the "Audio only" quality is selected, as video otherwise.
+     * Only done once, when the screen is opened (not after a rotation).
+     */
+    private void autoStartPlayback() {
+        if (autoStartHandled || !launchedFresh || video == null) return;
+        autoStartHandled = true;
+        if (isActivityStopped) return;
+        if (isAudioServiceHandling(videoId)) {
+            // Opened from the audio notification: this video is already playing in the background
+            backgroundAudioActive = true;
+            return;
+        }
+        if (LocalLibrary.isAudioOnlyMode() && PlaybackService.isSupported()) {
+            startBackgroundAudio();
+            return;
+        }
+        // An external player would show the "open with" chooser on every video
+        if (config.isUseExternalPlayer()) return;
+        playVideo();
     }
 
     @Override
@@ -2717,11 +2752,6 @@ public class VideoActivity extends Activity {
             return;
         }
 
-        if (video.length > 3600) {
-            Toast.makeText(context, R.string.long_360, Toast.LENGTH_LONG).show();
-            return;
-        }
-
         String currentQuality = config.getPreferredQuality();
         if (currentQuality == null) {
             currentQuality = "360";
@@ -2733,21 +2763,48 @@ public class VideoActivity extends Activity {
             qualities[i] = displayQualities[i].replace("p", "");
         }
 
+        // The video qualities, then "Audio only" as the last choice
+        final String[] items = new String[displayQualities.length + 1];
+        System.arraycopy(displayQualities, 0, items, 0, displayQualities.length);
+        items[displayQualities.length] = getString(R.string.lib_audio_only);
+
         int checkedItem = 0;
-        for (int i = 0; i < qualities.length; i++) {
-            if (qualities[i].equals(currentQuality)) {
-                checkedItem = i;
-                break;
+        if (LocalLibrary.isAudioOnlyMode()) {
+            checkedItem = displayQualities.length;
+        } else {
+            for (int i = 0; i < qualities.length; i++) {
+                if (qualities[i].equals(currentQuality)) {
+                    checkedItem = i;
+                    break;
+                }
             }
         }
 
         new AlertDialog.Builder(context)
                 .setTitle(R.string.select_quality)
-                .setSingleChoiceItems(displayQualities, checkedItem, new DialogInterface.OnClickListener() {
+                .setSingleChoiceItems(items, checkedItem, new DialogInterface.OnClickListener() {
                     @Override
                     public void onClick(DialogInterface dialog, int which) {
                         dialog.dismiss();
+
+                        if (which == qualities.length) {
+                            // Audio only: this video and every video opened from now on plays in the background
+                            if (!PlaybackService.isSupported()) {
+                                Toast.makeText(context, R.string.background_audio_unsupported, Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            LocalLibrary.setAudioOnlyMode(true);
+                            if (!isAudioServiceHandling(videoId)) startBackgroundAudio();
+                            return;
+                        }
+
                         final String selectedQuality = qualities[which];
+                        if (video != null && video.length > 3600 && !"360".equals(selectedQuality)) {
+                            Toast.makeText(context, R.string.long_360, Toast.LENGTH_LONG).show();
+                            return;
+                        }
+                        // Any normal quality turns "Audio only" off
+                        if (LocalLibrary.isAudioOnlyMode()) LocalLibrary.setAudioOnlyMode(false);
                         if (selectedQuality.equals(config.getPreferredQuality())) return; // Avoid unnecessary reloads if selecting the same quality
 
                         if ("1080".equals(selectedQuality)) {
@@ -2772,6 +2829,10 @@ public class VideoActivity extends Activity {
      * and performs stream re-resolution.
      */
     private void applyQuality(String newQuality) {
+        if (backgroundAudioActive || isAudioServiceRunning()) {
+            PlaybackService.stop(this);
+            backgroundAudioActive = false;
+        }
         config.setPreferredQuality(newQuality);
         ConfigManager.getInstance().saveConfig(config);
         config = ConfigManager.getInstance().getConfig();
@@ -2931,9 +2992,15 @@ public class VideoActivity extends Activity {
                             return ((Conversion) targetInstance).getConvUrl(id, Codec.fromIndex(config.getConvertCodec()));
                         }
                         if (isCancelled()) return null;
-                        return targetInstance.getVideoUrl(id, quality, timeout);
+                        long startedAt = System.currentTimeMillis();
+                        String streamUrl = targetInstance.getVideoUrl(id, quality, timeout);
+                        InstanceSpeed.recordSuccess(targetInstance, System.currentTimeMillis() - startedAt);
+                        return streamUrl;
                     } catch (Exception e) {
                         if (isCancelled()) return null;
+                        if (!(e instanceof java.io.FileNotFoundException) && !(e instanceof ContentUnavailableException)) {
+                            InstanceSpeed.recordFailure(targetInstance);
+                        }
                         // If it is a FileNotFoundException and conversion is NOT enabled,
                         // it means the video itself is missing (404), so we should rethrow it.
                         if (e instanceof java.io.FileNotFoundException && !config.isConvertVideos()) {

@@ -23,6 +23,7 @@ public class LocalLibrary {
     private static final String KEY_SUBS = "subs";
     private static final String KEY_LIKED = "liked";
     private static final String KEY_RECENT = "recent";
+    private static final String KEY_AUDIO_ONLY = "audio_only";
 
     public static final int MAX_RECENT = 100;
     public static final int MAX_LIKED = 500;
@@ -30,6 +31,7 @@ public class LocalLibrary {
     private static List<ChannelInfo> subscriptions;
     private static List<VideoInfo> liked;
     private static List<VideoInfo> recent;
+    private static Boolean audioOnly;
 
     // Bumped on every change to the subscribed channels so the home feed knows when to reload
     private static int subscriptionsVersion = 0;
@@ -194,6 +196,22 @@ public class LocalLibrary {
 
     private static void ensureRecent() {
         if (recent == null) recent = loadVideos(KEY_RECENT);
+    }
+
+    // ---------------------------------------------------------------- audio only mode
+
+    /**
+     * "Audio only" quality: every video that is opened starts playing in the background
+     * (audio only) instead of playing the video. Stays on until a normal quality is chosen.
+     */
+    public static synchronized boolean isAudioOnlyMode() {
+        if (audioOnly == null) audioOnly = Boolean.valueOf(prefs().getBoolean(KEY_AUDIO_ONLY, false));
+        return audioOnly.booleanValue();
+    }
+
+    public static synchronized void setAudioOnlyMode(boolean enabled) {
+        audioOnly = Boolean.valueOf(enabled);
+        prefs().edit().putBoolean(KEY_AUDIO_ONLY, enabled).commit();
     }
 
     // ---------------------------------------------------------------- shared helpers

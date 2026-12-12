@@ -468,6 +468,15 @@ public class MainActivity extends Activity implements InstancesUpdater.OnInstanc
                 }
             });
         }
+        View meSubsBtn = findViewById(R.id.btn_me_subs);
+        if (meSubsBtn != null) {
+            meSubsBtn.setOnClickListener(new View.OnClickListener() {
+                @Override
+                public void onClick(View v) {
+                    openLibrary(LibraryActivity.MODE_SUBS);
+                }
+            });
+        }
         View meLikedBtn = findViewById(R.id.btn_me_liked);
         if (meLikedBtn != null) {
             meLikedBtn.setOnClickListener(new View.OnClickListener() {

@@ -53,6 +53,9 @@ public class PlaybackService extends Service {
     private static final int MAX_QUEUE = 60;
     private static final long PAUSED_STOP_DELAY = 15L * 60L * 1000L;
 
+    // ID of the video the service is playing or has loaded; null when the service is not running
+    private static volatile String activeVideoId = null;
+
     private final List<String> ids = new ArrayList<String>();
     private final List<String> titles = new ArrayList<String>();
     private final List<String> channels = new ArrayList<String>();
@@ -114,6 +117,16 @@ public class PlaybackService extends Service {
             }
         }
     };
+
+    /** True while the service has a queue (playing, paused or loading). */
+    public static boolean isActive() {
+        return activeVideoId != null;
+    }
+
+    /** True if the service is currently handling this exact video. */
+    public static boolean isActiveFor(String videoId) {
+        return videoId != null && videoId.equals(activeVideoId);
+    }
 
     /** Background audio needs MediaSession and MediaStyle notifications (Android 5.0+). */
     public static boolean isSupported() {
@@ -264,6 +277,7 @@ public class PlaybackService extends Service {
         enterForeground();
 
         final String id = ids.get(index);
+        activeVideoId = id;
         new Thread(new Runnable() {
             @Override
             public void run() {
@@ -525,6 +539,7 @@ public class PlaybackService extends Service {
             audioManager.abandonAudioFocus(focusListener);
         } catch (Exception ignored) {}
         ids.clear();
+        activeVideoId = null;
         stopForeground(true);
         foreground = false;
         stopSelf();
@@ -532,6 +547,7 @@ public class PlaybackService extends Service {
 
     @Override
     public void onDestroy() {
+        activeVideoId = null;
         generation++;
         handler.removeCallbacksAndMessages(null);
         releasePlayer();
